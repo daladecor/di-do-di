@@ -1,3 +1,15 @@
+async function onlineUrl(text) {
+  const key = (VS.engine || 'device') + '|' + (VS.fptVoice || '') + '|' + text;
+  if (ttsCache.has(key)) return ttsCache.get(key);
+  let url;
+  if (VS.engine === 'google') {
+    url = 'https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=vi&q=' + encodeURIComponent(text);
+  } else if (VS.engine === 'fpt' || VS.engine === 'bank') {
+    if (!VS.fptKey) throw new Error('no key');
+    url = URL.createObjectURL(new Blob([await fptFetch(text, VS.fptKey, VS.fptVoice)], {type: 'audio/mpeg'}));
+  } else throw new Error('device');
+  ttsCache.set(key, url); return url;
+}
 async function sayOnline(text) {
   const url = await onlineUrl(text);
   audioEl.pause(); audioEl.src = url; audioEl.playbackRate = VS.rate || 1;
