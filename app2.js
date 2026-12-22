@@ -344,39 +344,67 @@ function laserValue(mm) {
 const LASER = {
   leica: {svc: '3ab10100-f831-4395-b29d-570977d5bf94', chr: '3ab10101-f831-4395-b29d-570977d5bf94'},
   bosch: {svc: '02a6c0d0-0451-4000-b000-fb3210111989', chr: '02a6c0d1-0451-4000-b000-fb3210111989'},
-  dev: null, name: '', last: 0
+  dev: null, name: '', last: 0, log: [], buf: []
 };
+const hex = dv => Array.from(new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength)).map(x => x.toString(16).padStart(2, '0')).join(' ');
+function lzLog(t) { LASER.log.push(new Date().toLocaleTimeString('vi-VN') + '  ' + t); if (LASER.log.length > 60) LASER.log.shift(); }
+// Bosch GLM: gói C0 55 10 06 …, khoảng cách (mét, float32 LE) ở byte 7–10. Gói có thể bị chia nhỏ → gom vào bộ đệm
 function laserParse(kind, dv) {
-  if (kind === 'leica') return dv.byteLength >= 4 ? dv.getFloat32(0, true) * 1000 : null;   // mét, float32
-  // Bosch GLM: khung C0 55 10 06 …, khoảng cách (mét, float32) ở byte 7
-  if (dv.byteLength >= 11 && dv.getUint8(0) === 0xC0 && dv.getUint8(1) === 0x55 && dv.getUint8(2) === 0x10) return dv.getFloat32(7, true) * 1000;
+  if (kind === 'leica') return dv.byteLength >= 4 ? dv.getFloat32(0, true) * 1000 : null;
+  const B = LASER.buf; for (let i = 0; i < dv.byteLength; i++) B.push(dv.getUint8(i)); if (B.length > 128) B.splice(0, B.length - 128);
+  for (let i = 0; i + 11 <= B.length; i++) {
+    if (B[i] === 0xC0 && B[i + 1] === 0x55 && B[i + 2] === 0x10 && B[i + 3] === 0x06) {
+      const v = new DataView(new Uint8Array(B.slice(i + 7, i + 11)).buffer).getFloat32(0, true) * 1000;
+      B.splice(0, i + 11); return v;
+    }
+  }
   return null;
 }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function laserConnect() {
-  const dev = await navigator.bluetooth.requestDevice({
-    filters: [{namePrefix: 'DISTO'}, {namePrefix: 'GLM'}, {namePrefix: 'PLR'}, {namePrefix: 'Bosch'}, {services: [LASER.leica.svc]}, {services: [LASER.bosch.svc]}],
-    optionalServices: [LASER.leica.svc, LASER.bosch.svc]
-  });
-  const srv = await dev.gatt.connect();
+  LASER.log = []; LASER.buf = [];
+  lzLog('Mở danh sách thiết bị Bluetooth…');
+  const dev = await navigator.bluetooth.requestDevice({acceptAllDevices: true, optionalServices: [LASER.leica.svc, LASER.bosch.svc]});
+  lzLog('Đã chọn: ' + (dev.name || '(không tên)')); msg('📡 Đang kết nối ' + (dev.name || 'máy đo') + '…');
+  const srv = await dev.gatt.connect(); lzLog('Đã kết nối GATT');
   let kind = null, ch = null;
-  for (const k of ['leica', 'bosch']) { try { const sv = await srv.getPrimaryService(LASER[k].svc); ch = await sv.getCharacteristic(LASER[k].chr); kind = k; break; } catch (e) {} }
-  if (!ch) { dev.gatt.disconnect(); throw new Error('Máy đo này chưa được hỗ trợ (không thấy dịch vụ Leica DISTO / Bosch GLM)'); }
+  for (const k of ['bosch', 'leica']) {
+    try { const sv = await srv.getPrimaryService(LASER[k].svc); ch = await sv.getCharacteristic(LASER[k].chr); kind = k; lzLog('Tìm thấy dịch vụ ' + k); break; }
+    catch (e) { lzLog('Không có dịch vụ ' + k + ': ' + (e.message || e)); }
+  }
+  if (!ch) {
+    try { const all = await srv.getPrimaryServices(); lzLog('Dịch vụ của máy: ' + all.map(x => x.uuid).join(', ')); } catch (e) {}
+    dev.gatt.disconnect(); throw new Error('Không thấy dịch vụ Bosch GLM / Leica DISTO trên thiết bị này.\n\n' + LASER.log.join('\n'));
+  }
+  lzLog('Thuộc tính: notify=' + ch.properties.notify + ' indicate=' + ch.properties.indicate + ' write=' + ch.properties.write);
   ch.addEventListener('characteristicvaluechanged', e => {
-    const v = laserParse(kind, e.target.value); if (v == null || !(v > 0) || v > 300000) return;
-    const now = performance.now(); if (now - LASER.last < 400) return; LASER.last = now;   // bỏ gói lặp
+    const dv = e.target.value; lzLog('Nhận: ' + hex(dv));
+    const v = laserParse(kind, dv); if (v == null) return;
+    lzLog('→ ' + Math.round(v) + ' mm');
+    if (!(v > 0) || v > 300000) return;
+    const now = performance.now(); if (now - LASER.last < 400) return; LASER.last = now;
     laserValue(v);
   });
-  await ch.startNotifications();
-  if (kind === 'bosch') { try { await ch.writeValue(new Uint8Array([0xC0, 0x55, 0x02, 0x01, 0x00, 0x1A])); } catch (e) {} }   // bật tự gửi số đo
-  dev.addEventListener('gattserverdisconnected', () => { LASER.dev = null; laserUI(); msg('📡 Máy đo đã ngắt kết nối'); });
+  await ch.startNotifications(); lzLog('Đã bật nhận thông báo');
+  if (kind === 'bosch') {
+    await sleep(500);
+    const cmd = new Uint8Array([0xC0, 0x55, 0x02, 0x01, 0x00, 0x1A]);
+    try { await (ch.writeValueWithResponse ? ch.writeValueWithResponse(cmd) : ch.writeValue(cmd)); lzLog('Đã gửi lệnh bật tự gửi số đo'); }
+    catch (e) { lzLog('Lỗi gửi lệnh: ' + (e.message || e)); try { await ch.writeValueWithoutResponse(cmd); lzLog('Đã gửi lệnh (không phản hồi)'); } catch (e2) {} }
+  }
+  dev.addEventListener('gattserverdisconnected', () => { lzLog('Mất kết nối'); LASER.dev = null; laserUI(); msg('📡 Máy đo đã ngắt kết nối'); });
   LASER.dev = dev; LASER.name = dev.name || (kind === 'leica' ? 'Leica DISTO' : 'Bosch GLM'); laserUI();
   msg('📡 Đã kết nối ' + LASER.name + '. Bấm đo trên máy, số tự điền vào app');
 }
 function laserUI() { const b = $('laserMenu'); if (b) b.textContent = LASER.dev ? '📡 Máy đo: ' + LASER.name + ' (bấm để ngắt)' : '📡 Kết nối máy đo laser…'; }
 async function laserDialog() {
-  if (LASER.dev) { if (await confirmBox('Ngắt kết nối ' + LASER.name + '?')) { LASER.dev.gatt.disconnect(); LASER.dev = null; laserUI(); } return; }
+  if (LASER.dev) {
+    showText('Máy đo: ' + LASER.name + ' — nhật ký kết nối (bấm Áp dụng để ngắt kết nối)', LASER.log.join('\n') || '(chưa có dữ liệu)', {apply: () => { LASER.dev.gatt.disconnect(); LASER.dev = null; laserUI(); }});
+    return;
+  }
   if (navigator.bluetooth) {
-    try { await laserConnect(); } catch (e) { if (e.name !== 'NotFoundError') showText('Không kết nối được máy đo', String(e.message || e)); }
+    try { await laserConnect(); }
+    catch (e) { lzLog('Lỗi: ' + (e.name || '') + ' ' + (e.message || e)); if (e.name !== 'NotFoundError' || LASER.log.length > 2) showText('Không kết nối được máy đo — chụp màn hình gửi Claude', LASER.log.join('\n')); }
     return;
   }
   showText('Kết nối máy đo laser',
@@ -754,15 +782,3 @@ const audioEl = new Audio(); audioEl.preload = 'auto';
 const ttsCache = new Map();
 const FPT_VOICES = {custom:'Bộ giọng nhập từ file (Edge, tự thu…)', lannhi:'Lan Nhi · nữ miền Nam', linhsan:'Linh San · nữ miền Nam', minhquang:'Minh Quang · nam miền Nam', banmai:'Ban Mai · nữ miền Bắc', leminh:'Lê Minh · nam miền Bắc', myan:'Mỹ An · nữ miền Trung', giahuy:'Gia Huy · nam miền Trung'};
 const wait = ms => new Promise(r => setTimeout(r, ms));
-async function onlineUrl(text) {
-  const key = (VS.engine || 'device') + '|' + (VS.fptVoice || '') + '|' + text;
-  if (ttsCache.has(key)) return ttsCache.get(key);
-  let url;
-  if (VS.engine === 'google') {
-    url = 'https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=vi&q=' + encodeURIComponent(text);
-  } else if (VS.engine === 'fpt' || VS.engine === 'bank') {
-    if (!VS.fptKey) throw new Error('no key');
-    url = URL.createObjectURL(new Blob([await fptFetch(text, VS.fptKey, VS.fptVoice)], {type: 'audio/mpeg'}));
-  } else throw new Error('device');
-  ttsCache.set(key, url); return url;
-}
