@@ -1,4 +1,4 @@
-const CACHE = 'dodac-v23';
+const CACHE = 'dodac-v24';
 const FILES = ['./', './index.html', './manifest.json', './icon-180.png', './icon-512.png', './app1.js', './app2.js', './app3.js', './app4.js'];
 
 self.addEventListener('install', e => {
