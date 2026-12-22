@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#1f2937">
+<link rel="manifest" href="manifest.json">
+<title>Đi đo đi</title>
+<meta name="apple-mobile-web-app-title" content="Đi đo đi">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-512.png">
+<meta name="claude:search" content="Web app đo đạc công trình dạng bản vẽ CAD trên điện thoại: nền trắng kẻ ô, zoom bằng hai ngón, vẽ tay mặt bằng rồi tự nắn thành tường có hatch và kích thước. Đặt cửa đi, cửa sổ, ổ điện, cấp thoát nước, trụ từ thanh model, nhập số đo thực và báo độ lệch trên 10 mm, xuất JSON để dựng SketchUp.">
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;font-family:system-ui,sans-serif;font-size:14px;overflow:hidden;background:#fff;color:#111;overscroll-behavior:none}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#top{position:fixed;top:0;left:0;right:0;height:48px;background:#1f2937;color:#fff;display:flex;align-items:center;gap:2px;padding:0 6px;z-index:5}
+#top button{height:40px;min-width:40px;border-radius:8px;display:flex;align-items:center;justify-content:center;gap:4px;padding:0 8px}
+#top button:active{background:#374151}
+#top .ttl{flex:1;font-size:13px;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:4px}
+#menu{position:fixed;top:50px;right:6px;background:#fff;border:1px solid #d1d5db;border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.18);z-index:8;display:none;min-width:200px;overflow:hidden}
+#menu.show{display:block}
+#menu button{display:block;width:100%;text-align:left;padding:13px 16px;border-bottom:1px solid #f1f5f9}
+#menu button:active{background:#f3f4f6}
+</style>
+<div id="top">
+  <button id="undo" aria-label="Hoàn tác"><svg class="i" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
+  <button id="redo" aria-label="Làm lại"><svg class="i" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/></svg></button>
+  <div class="ttl" id="info">Vẽ tường bằng 1 ngón · 2 ngón để zoom</div>
+  <button id="voice" aria-label="Giọng nói"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+  <button id="menuBtn" aria-label="Menu"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+</div>
+<div id="menu">
+  <button data-act="projects">📁 Công trình &amp; OneDrive…</button>
+  <button data-act="laser" id="laserMenu">📡 Kết nối máy đo laser…</button>
+  <button data-act="voice">Giọng đọc…</button>
+  <button data-act="ceil">Chiều cao trần…</button>
+  <button data-act="v3d">Xem 3D</button>
+  <button data-act="dae">Xuất SketchUp (.dae)</button>
+  <button data-act="export">Xuất JSON</button>
+  <button data-act="import">Nhập JSON</button>
+  <button data-act="clear" style="color:#dc2626">Xóa trắng công trình đang mở</button>
+</div>
+
+<style>
+#cv{position:fixed;top:48px;left:0;width:100%;height:calc(100% - 48px - 64px);touch-action:none;background:#fff}
+#zoom{position:fixed;right:10px;top:60px;display:flex;flex-direction:column;gap:8px;z-index:4}
+#zoom button{width:44px;height:44px;border-radius:10px;background:#fff;border:1px solid #d1d5db;box-shadow:0 2px 6px rgba(0,0,0,.12);display:flex;align-items:center;justify-content:center;font-size:20px}
+#zoom button:active{background:#f3f4f6}
+#scale{position:fixed;left:8px;bottom:72px;font-size:11px;color:#475569;background:rgba(255,255,255,.85);padding:2px 6px;border-radius:4px;z-index:3;pointer-events:none}
+</style>
+<canvas id="cv"></canvas>
+<div id="zoom">
+  <button id="zin" aria-label="Phóng to">+</button>
+  <button id="zout" aria-label="Thu nhỏ">−</button>
+  <button id="zfit" aria-label="Xem toàn bộ"><svg class="i" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+</div>
+<div id="scale"></div>
+
+<style>
+#palette{position:fixed;left:0;right:0;bottom:64px;background:#fff;border-top:1px solid #e5e7eb;display:none;overflow-x:auto;gap:6px;padding:8px;z-index:4;scroll-snap-type:x mandatory}
+#palette.show{display:flex}
+#palette button{flex:0 0 auto;width:72px;height:64px;border:1px solid #e5e7eb;border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:11px;scroll-snap-align:start}
+#palette button.on{border-color:#f59e0b;background:#fef3c7}
+#palette svg.i{width:26px;height:26px}
+#bar{position:fixed;left:0;right:0;bottom:0;height:64px;background:#fff;border-top:1px solid #d1d5db;display:flex;z-index:5}
+#bar button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:11px;color:#475569}
+#bar button.on{color:#b45309;background:#fef3c7}
+</style>
+<div id="palette">
+  <button data-type="door" class="on"><svg class="i" viewBox="0 0 24 24"><path d="M3 20h18M6 20V6a14 14 0 0 1 14 14"/></svg>Cửa 1 cánh</button>
+  <button data-type="door2"><svg class="i" viewBox="0 0 24 24"><path d="M2 20h20M4 20V10a8 8 0 0 1 8 10M20 20V10a8 8 0 0 0-8 10"/></svg>Cửa 2 cánh</button>
+  <button data-type="window"><svg class="i" viewBox="0 0 24 24"><rect x="2" y="9" width="20" height="6"/><path d="M2 12h20"/></svg>Cửa sổ</button>
+  <button data-type="outlet"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M9.5 9v6M14.5 9v6"/></svg>Ổ điện</button>
+  <button data-type="water"><svg class="i" viewBox="0 0 24 24"><path d="M12 3C8 9 6 12 6 15a6 6 0 0 0 12 0c0-3-2-6-6-12z"/></svg>Cấp nước</button>
+  <button data-type="drain"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="m7 7 10 10M17 7 7 17"/></svg>Thoát nước</button>
+  <button data-type="column"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" fill="currentColor"/></svg>Trụ</button>
+</div>
+<div id="bar">
+  <button data-mode="draw"><svg class="i" viewBox="0 0 24 24"><path d="M4 20l4-1L19 8l-3-3L5 16z"/></svg>Vẽ</button>
+  <button data-mode="place"><svg class="i" viewBox="0 0 24 24"><path d="M3 20h18M6 20V6a14 14 0 0 1 14 14"/></svg>Model</button>
+  <button data-mode="measure"><svg class="i" viewBox="0 0 24 24"><rect x="2" y="8" width="20" height="8" rx="1"/><path d="M6 8v3M10 8v4M14 8v3M18 8v4"/></svg>Đo</button>
+  <button data-mode="angle"><svg class="i" viewBox="0 0 24 24"><path d="M4 20h16M4 20 16 6M10 20a7 7 0 0 0-2-5"/></svg>Góc</button>
+  <button data-mode="elev"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="15"/><rect x="7" y="9" width="4" height="11"/><rect x="14" y="9" width="4" height="4"/></svg>Mặt dựng</button>
+  <button data-mode="erase"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>Xóa</button>
+</div>
+
+<style>
+#sheet{position:fixed;left:0;right:0;bottom:64px;max-height:60%;overflow:auto;background:#fff;border-top:2px solid #1f2937;display:none;z-index:4}
+#sheet.show{display:block}
+.stb{position:sticky;top:0;z-index:2;display:flex;gap:6px;align-items:center;padding:6px;background:#1f2937;color:#e5e7eb;font-size:12px}
+.stb button{padding:8px 10px;border-radius:8px;background:#374151;color:#fff;font-size:13px}
+.stb button.on{background:#dc2626}
+.stb span{margin-left:auto}
+.cur{padding:6px 12px 2px}
+.cur .lab{font-size:16px;font-weight:600;color:#b91c1c}
+.cur .val{font-size:30px;font-weight:700;min-height:38px;display:flex;align-items:baseline;gap:4px}
+.cur .val small{font-size:13px;color:#64748b;font-weight:400;margin-left:4px}
+.cur .ph{color:#94a3b8}
+.caret{display:inline-block;width:2px;height:26px;background:#2563eb;animation:bl 1s steps(1) infinite;align-self:center}
+@keyframes bl{50%{opacity:0}}
+.cur .hint{font-size:12px;color:#64748b}
+.keys{display:flex;gap:4px;padding:4px 6px}
+.keys button{flex:1;min-width:0;height:48px;border-radius:8px;background:#f1f5f9;font-size:21px;font-weight:600}
+.keys button:active{background:#cbd5e1}
+.keys.k2 button{font-size:17px}
+.keys button.ent{flex:2.4;background:#1f2937;color:#fff;font-size:15px}
+.keys button.on{background:#dc2626;color:#fff}
+.res{margin:8px;padding:10px 12px;border:1px solid #e5e7eb;border-radius:12px}
+.res .rh{display:flex;gap:10px;align-items:center}
+.res .ri{width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:18px;flex:none}
+.res.bad .ri{background:#fee2e2;color:#b91c1c}.res.good .ri{background:#dcfce7;color:#15803d}
+.res b{display:block;font-size:15px}.res.bad b{color:#b91c1c}.res.good b{color:#15803d}
+.res small{color:#64748b;font-size:12px}
+.gauge{position:relative;height:10px;border-radius:5px;margin:10px 0 2px;background:linear-gradient(90deg,#dcfce7 50%,#fee2e2 50%)}
+.gauge i{position:absolute;top:-3px;width:4px;height:16px;background:#1f2937;border-radius:2px}
+.gl{display:flex;justify-content:space-between;font-size:11px;color:#94a3b8}
+.rr{display:flex;justify-content:space-between;font-size:13px;padding:3px 0;border-top:1px solid #f1f5f9}
+.rb{display:flex;gap:8px;margin-top:8px}.rb button{flex:1;padding:9px;border-radius:8px;background:#f1f5f9;font-size:13px}
+.clo{z-index:2;padding:8px 10px;font-size:13px;background:#f8fafc;border-bottom:1px solid #e5e7eb}
+.clo.bad{background:#fee2e2;color:#991b1b}.clo.good{background:#dcfce7;color:#166534}
+td.est{color:#94a3b8;font-style:italic}
+#voice.rec{background:#dc2626}
+table{width:100%;border-collapse:collapse}
+td,th{padding:7px 6px;border-bottom:1px solid #e5e7eb;text-align:left;font-size:13px;vertical-align:middle}
+th{position:sticky;top:44px;background:#f3f4f6;z-index:1}
+tr.sel{background:#fef3c7}
+td input{width:84px;padding:7px;font-size:15px;border:1px solid #cbd5e1;border-radius:6px;-webkit-user-select:text;user-select:text}
+.bad{color:#dc2626;font-weight:700}
+.ok{color:#16a34a}
+#msg{position:fixed;top:56px;left:50%;transform:translateX(-50%);background:#111;color:#fff;padding:8px 12px;border-radius:8px;display:none;z-index:9;max-width:80%;font-size:13px;text-align:center}
+.ov{position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:10}
+.box{background:#fff;padding:16px;border-radius:12px;width:90%;max-width:460px}
+.pjbox{max-height:85vh;overflow:auto}
+.pjbox .btns button,.pjbox button[data-p=new]{padding:9px 14px;border-radius:9px;background:#f1f5f9}
+.pjbox button.pri{background:#1f2937;color:#fff}
+.pjr{display:flex;align-items:center;gap:6px;padding:10px;border:1px solid #e5e7eb;border-radius:10px;margin-bottom:6px}
+.pjr.cur{border-color:#f59e0b;background:#fffbeb}
+.pjn{flex:1;min-width:0}.pjn b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pjn small{color:#64748b}
+.pjr button{width:38px;height:38px;border-radius:8px;background:#f1f5f9}
+.box p{margin-bottom:10px}
+.box input[type=number]{width:100%;padding:10px;font-size:16px;border:1px solid #cbd5e1;border-radius:8px;-webkit-user-select:text;user-select:text}
+.box textarea{width:100%;height:220px;font-size:12px;font-family:monospace;-webkit-user-select:text;user-select:text}
+.btns{display:flex;gap:8px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap}
+.btns button{padding:10px 14px;border-radius:8px;background:#f3f4f6}
+.btns button.pri{background:#1f2937;color:#fff}
+</style>
+<div id="sheet"></div>
+<div id="msg"></div>
+<div id="doorBar" style="display:none;white-space:nowrap;font-size:14px;position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--palh, 150px) + 10px);z-index:6;background:#1f2937;border-radius:28px;padding:6px;gap:6px;box-shadow:0 4px 12px rgba(0,0,0,.25)">
+  <button data-d="rot" style="background:#f59e0b;color:#111;font-weight:600;padding:10px 16px;border-radius:22px">↻ Xoay</button>
+  <button data-d="hinge" style="background:#374151;color:#fff;padding:10px 14px;border-radius:22px">⇆ Bản lề</button>
+  <button data-d="side" style="background:#374151;color:#fff;padding:10px 14px;border-radius:22px">⇅ Mở vào/ra</button>
+  <button data-d="x" style="background:#374151;color:#fff;padding:10px 12px;border-radius:22px">✕</button>
+</div>
+<button id="elevBtn" style="display:none;position:fixed;left:50%;transform:translateX(-50%);bottom:76px;z-index:6;background:#f59e0b;color:#111;font-weight:600;padding:12px 18px;border-radius:24px;box-shadow:0 4px 12px rgba(0,0,0,.2)">Vẽ mặt dựng</button>
+<div id="elev" class="v3dlike"><div class="hd"><button id="elevX">✕ Đóng</button><span id="elevT">Mặt dựng</span><button id="elevFit">⛶</button><button id="elevPng">Lưu ảnh</button></div>
+<div id="elInfo" style="font-size:12px;color:#475569;padding:4px 10px;background:#fff;border-bottom:1px solid #e5e7eb">Vẽ nét trần / tường bằng 1 ngón · 2 ngón để zoom</div>
+<canvas id="elc" style="flex:1;min-height:0;width:100%;touch-action:none;background:#fff"></canvas>
+<div id="elSheet" style="display:none;background:#fff;border-top:2px solid #1f2937"></div>
+<div id="elPal" class="palrow">
+  <button data-p="dam" class="on"><svg class="i" viewBox="0 0 24 24"><path d="M2 5h20"/><rect x="9" y="5" width="6" height="7"/></svg>Dầm</button>
+  <button data-p="tran"><svg class="i" viewBox="0 0 24 24"><path d="M2 5h20"/><rect x="4" y="5" width="16" height="4" stroke-dasharray="3 2"/></svg>Trần giật</button>
+  <button data-p="socket"><svg class="i" viewBox="0 0 24 24"><rect x="8" y="4" width="8" height="16" rx="1"/><path d="M11 9v2M13 9v2M11 14v2M13 14v2"/></svg>Ổ điện</button>
+  <button data-p="pipe"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5" fill="#dbeafe"/><path d="M12 9v6M9 12h6"/></svg>Cấp nước</button>
+  <button data-p="drain"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/></svg>Thoát nước</button>
+</div>
+<div id="elBar" class="barrow">
+  <button data-t="draw"><svg class="i" viewBox="0 0 24 24"><path d="M4 20l4-1L19 8l-3-3L5 16z"/></svg>Vẽ</button>
+  <button data-t="shape"><svg class="i" viewBox="0 0 24 24"><rect x="4" y="9" width="16" height="11"/><path d="M4 14h16"/></svg>Hộc/kệ</button>
+  <button data-t="place"><svg class="i" viewBox="0 0 24 24"><path d="M2 5h20"/><rect x="9" y="5" width="6" height="7"/><circle cx="12" cy="18" r="2"/></svg>Chi tiết</button>
+  <button data-t="measure"><svg class="i" viewBox="0 0 24 24"><rect x="2" y="8" width="20" height="8" rx="1"/><path d="M6 8v3M10 8v4M14 8v3M18 8v4"/></svg>Đo</button>
+  <button data-t="erase"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>Xóa</button>
+</div></div>
+<style>
+#v3d,#elev{position:fixed;inset:0;background:#f1f5f9;z-index:8;display:none;flex-direction:column}
+#v3d.show,#elev.show{display:flex}
+#v3d .hd,#elev .hd{height:48px;background:#1f2937;color:#fff;display:flex;align-items:center;gap:6px;padding:0 8px}
+#v3d .hd button,#elev .hd button{color:#fff;padding:8px 12px;border-radius:8px;background:#374151}
+#v3d .hd span,#elev .hd span{flex:1;font-size:14px}
+#elBar.barrow{height:64px;background:#fff;border-top:1px solid #d1d5db;display:flex;flex:none}
+#elBar button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:11px;color:#475569}
+#elBar button.on{color:#b45309;background:#fef3c7}
+#elPal.palrow{display:none;gap:6px;padding:8px;overflow-x:auto;background:#fff;border-top:1px solid #e5e7eb;flex:none}
+#elPal.show{display:flex}
+#elPal button{flex:0 0 auto;width:72px;height:60px;border:1px solid #e5e7eb;border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:11px}
+#elPal button.on{border-color:#f59e0b;background:#fef3c7}
+#v3dc{flex:1;position:relative;touch-action:none}
+#v3dmsg{position:absolute;left:12px;right:12px;top:60px;font-size:13px;color:#475569;text-align:center}
+</style>
+<div id="v3d"><div class="hd"><button id="v3dx">✕ Đóng</button><span>3D · trần {ceil} mm</span><button id="v3ddae">Xuất SketchUp</button></div><div id="v3dc"><div id="v3dmsg">Đang dựng 3D…</div></div></div>
+
+<script src="app1.js"></script>
+<script src="app2.js"></script>
+<script src="app3.js"></script>
+<script src="app4.js"></script>
+</body>
+</html>
