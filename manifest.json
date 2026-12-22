@@ -1,7 +1,7 @@
 {
   "name": "Đi đo đi",
   "short_name": "Đi đo đi",
-  "start_url": "./index.html",
+  "start_url": "./",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#ffffff",
