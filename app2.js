@@ -165,7 +165,7 @@ document.addEventListener('keydown', e => {
 const ODV = {
   cid: () => sget('dodac-od-cid') || '',
   dir: 'App đo đạt',
-  redirect: () => location.origin + location.pathname,
+  redirect: () => location.origin + location.pathname.replace(/index\.html$/, ''),
   tok: () => JSON.parse(sget('dodac-od-tok') || 'null'),
   state: '', busy: false, err: '', user: sget('dodac-od-user') || '', timer: 0
 };
